@@ -148,6 +148,12 @@ class LauncherActivity : Activity() {
             .put("imageKey", if (keyOk) GameSession.imageKey(this) ?: JSONObject.NULL else JSONObject.NULL)
             .put("mods", if (hasGame) modsJson() else JSONArray())
             .put("importing", GameSession.importing)
+            .put("storage", JSONObject()
+                .put("mode", GameSession.storageMode(this))
+                .put("access", GameSession.hasFolderAccess(this))
+                .put("public", GameSession.inPublic(this))
+                .put("where", GameSession.gameDirLabel(this))
+                .put("canMove", !GameSession.inPublic(this) && GameSession.privateGameExists(this)))
             .put("online", Net.online(this))
             .put("steam", Steam.snapshot())
             .put("update", Updater.snapshot())
@@ -304,6 +310,73 @@ class LauncherActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------ visible game folder
+
+    private fun askFolderAccess() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName")))
+            }.onFailure {
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+            }
+        } else {
+            requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 43)
+        }
+    }
+
+    @Deprecated("Activity result")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        GameSession.refresh(this)
+        js("window.refresh&&refresh()")
+    }
+
+    /** Moves a game from the app's hidden folder to Internal storage/OmoriDS (saves included). */
+    private fun moveGameToPublic() {
+        if (GameSession.importing || Steam.busyDownloading) return
+        if (!GameSession.hasFolderAccess(this)) { GameSession.setStorageMode(this, "public"); askFolderAccess(); return }
+        val from = File(GameSession.privateDir(this), "OMORI")
+        val to = File(GameSession.publicDir(), "OMORI")
+        if (!from.isDirectory) return
+        GameSession.importing = true
+        thread(name = "omori-move") {
+            fun report(o: JSONObject) = js("window.onImport&&onImport($o)")
+            try {
+                if (to.exists() && File(to, "www/data/System.KEL").isFile)
+                    throw IllegalStateException("There's already an OMORI in Internal storage/OmoriDS. Remove it first.")
+                val files = from.walkTopDown().filter { it.isFile }.toList()
+                val total = files.sumOf { it.length() }
+                if (Disk.free(GameSession.publicDir()) < total + 100L * 1024 * 1024 && !from.renameTo(to)) {
+                    throw IllegalStateException("Not enough space to move the game (needs ${Disk.gb(total)}).")
+                }
+                if (!to.exists() || !File(to, "www/data/System.KEL").isFile) {
+                    // Copy, then remove the old copy (moving between these folders can't just rename).
+                    var done = 0
+                    var bytes = 0L
+                    for (f in files) {
+                        val out = File(to, f.relativeTo(from).path)
+                        out.parentFile?.mkdirs()
+                        f.inputStream().use { i -> out.outputStream().use { o -> bytes += i.copyTo(o) } }
+                        done++
+                        if (done % 40 == 0 || done == files.size) report(JSONObject().put("state", "copying")
+                            .put("done", done).put("total", files.size).put("mb", bytes / 1_048_576))
+                    }
+                    from.deleteRecursively()
+                }
+                GameSession.setStorageMode(this, "public")
+                GameSession.refresh(this)
+                report(JSONObject().put("state", "done").put("total", files.size).put("mb", total / 1_048_576)
+                    .put("message", "Moved to Internal storage/OmoriDS/OMORI."))
+            } catch (e: Exception) {
+                Log.w(TAG, "move failed: ${e.javaClass.simpleName}")
+                report(JSONObject().put("state", "error").put("message", e.message ?: "Couldn't move the game."))
+            } finally {
+                GameSession.importing = false
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ page bridge
 
     private inner class Bridge {
@@ -362,6 +435,15 @@ class LauncherActivity : Activity() {
         }
 
         @JavascriptInterface fun reportBug() = BugReport.open(this@LauncherActivity)
+
+        // Where the game lives: "public" = Internal storage/OmoriDS (asks for folder access), "private" = hidden.
+        @JavascriptInterface fun chooseStorage(mode: String) = runOnUiThread {
+            GameSession.setStorageMode(this@LauncherActivity, if (mode == "public") "public" else "private")
+            if (mode == "public" && !GameSession.hasFolderAccess(this@LauncherActivity)) askFolderAccess()
+            GameSession.refresh(this@LauncherActivity)
+            js("window.refresh&&refresh()")
+        }
+        @JavascriptInterface fun moveToPublic() = this@LauncherActivity.moveGameToPublic()
 
         @JavascriptInterface fun exit() = runOnUiThread {
             BottomScreen.close()

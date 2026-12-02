@@ -39,6 +39,21 @@
     </div>
   </div>
 
+  <!-- Where the game goes (first setup) -->
+  <div class="layer hidden" id="storageLayer">
+    <div class="win panel">
+      <div class="title">WHERE SHOULD OMORI GO?</div>
+      <div class="text">Keep the game in a folder you can see: <b>Internal storage/OmoriDS/OMORI</b>. Then you can copy saves in and out and add mods with any file manager or from a PC.</div>
+      <div class="text small">Android will ask you to allow "All files access" for OmoriDS. It's only used for that folder.</div>
+      <div class="text small msg" id="storageMsg"></div>
+      <div class="buttons stack">
+        <button class="item btn" data-act="storagePublic">USE A VISIBLE FOLDER (RECOMMENDED)</button>
+        <button class="item btn" data-act="storagePrivate">KEEP IT HIDDEN IN THE APP</button>
+        <button class="item btn" data-act="close">BACK</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Game files: copy the OMORI folder in, or get/update it from Steam -->
   <div class="layer hidden" id="filesLayer">
     <div class="win panel">
@@ -48,6 +63,7 @@
       <div class="text small" id="progressText"></div>
       <div class="buttons">
         <button class="item btn" data-act="pick" id="pickBtn">CHOOSE FOLDER</button>
+        <button class="item btn" data-act="moveGame" id="moveBtn">MOVE TO VISIBLE FOLDER</button>
         <button class="item btn" data-act="close">BACK</button>
       </div>
     </div>

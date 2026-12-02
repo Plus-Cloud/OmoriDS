@@ -17,17 +17,59 @@ import javax.crypto.spec.SecretKeySpec
  * Shared by the launcher, the game and the bottom screen (one process).
  *
  *   <app files>/OMORI/www/...      the user's game (copied in, or downloaded from Steam)
- *   <app files>/OMORI/.appdata/    the game's own data (achievements.json, ...)
- *   <app files>/omori.key          the 32-character launch key (looked up from Steam, see Steam.ensureKey)
+ *   <base>/OMORI/.appdata/    the game's own data (achievements.json, ...)
+ *
+ * <base> is "Internal storage/OmoriDS" (a folder you can see and copy saves/mods into; needs
+ * Android's "All files access"), or the app's hidden folder if you chose that / didn't allow it.
+ * The launch key is kept in the app's private storage (no need to see it).
  */
 object GameSession {
     @Volatile var server: GameServer? = null
     /** A folder copy is running (launcher). */
     @Volatile var importing = false
 
-    fun baseDir(ctx: Context): File = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+    // ---- where the game lives
+
+    /** The visible folder: Internal storage/OmoriDS. */
+    fun publicDir(): File = File(android.os.Environment.getExternalStorageDirectory(), "OmoriDS")
+    /** The app's own (hidden) folder: Android/data/com.omorids/files. */
+    fun privateDir(ctx: Context): File = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("omorids", Context.MODE_PRIVATE)
+    /** "public" (visible OmoriDS folder), "private" (hidden), or "" (not chosen yet). */
+    fun storageMode(ctx: Context): String = prefs(ctx).getString("storage", "") ?: ""
+    fun setStorageMode(ctx: Context, mode: String) { prefs(ctx).edit().putString("storage", mode).apply(); keyCache = null }
+
+    /** Android lets us use a normal visible folder ("All files access" on 11+, storage permission on 10). */
+    fun hasFolderAccess(ctx: Context): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
+        else ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** True when the game goes in the visible OmoriDS folder. */
+    fun usesPublic(ctx: Context) = storageMode(ctx) == "public" && hasFolderAccess(ctx)
+
+    fun baseDir(ctx: Context): File {
+        if (!usesPublic(ctx)) return privateDir(ctx)
+        val d = publicDir()
+        // A game still in the hidden folder (not moved yet) keeps working from there.
+        if (!File(d, "OMORI/www/data/System.KEL").isFile && privateGameExists(ctx)) return privateDir(ctx)
+        if (!d.isDirectory) d.mkdirs()
+        // Keep the game's images and videos out of the photo gallery.
+        runCatching { File(d, ".nomedia").let { if (!it.exists()) it.createNewFile() } }
+        return d
+    }
     fun gameDir(ctx: Context) = File(baseDir(ctx), "OMORI")
-    fun keyFile(ctx: Context) = File(baseDir(ctx), "omori.key")
+    /** Readable path for the launcher ("Internal storage/OmoriDS/OMORI"). */
+    fun gameDirLabel(ctx: Context): String =
+        if (baseDir(ctx) == publicDir()) "Internal storage/OmoriDS/OMORI" else "inside the app (hidden)"
+    fun keyFile(ctx: Context) = File(ctx.filesDir, "omori.key")
+    /** Where older versions kept the key (next to the game in the app folder). */
+    private fun legacyKeyFile(ctx: Context) = File(privateDir(ctx), "omori.key")
+
+    /** A game in the hidden app folder that could move to the visible one. */
+    fun privateGameExists(ctx: Context) = File(privateDir(ctx), "OMORI/www/data/System.KEL").isFile
+    /** The game is in the visible folder right now. */
+    fun inPublic(ctx: Context) = baseDir(ctx) == publicDir()
     private fun downloadMarker(ctx: Context) = File(gameDir(ctx), ".omorids-downloading")
 
     /** A complete game is on the device (not a Steam download that's still in progress). */
@@ -42,8 +84,14 @@ object GameSession {
         keyCache = null
     }
 
-    fun key(ctx: Context): String =
-        keyFile(ctx).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.length == 32 } ?: ""
+    fun key(ctx: Context): String {
+        val k = keyFile(ctx).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.length == 32 }
+        if (k != null) return k
+        // Move the key from where older versions kept it.
+        val old = legacyKeyFile(ctx).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.length == 32 } ?: return ""
+        runCatching { keyFile(ctx).writeText(old); legacyKeyFile(ctx).delete() }
+        return old
+    }
 
     /** Decrypts one of the game's AES-CTR files (16-byte IV, then data). */
     private fun decrypt(file: File, key: String): ByteArray {

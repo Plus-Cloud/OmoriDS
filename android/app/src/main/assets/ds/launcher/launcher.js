@@ -11,6 +11,7 @@
     var stack = [];            // open panels, top last; empty = main menu
     var focus = 0;
     var afterLogin = null;     // 'download' when signing in to download the game
+    var afterStorage = null;   // 'folder' | 'download': continue once the game location is chosen
     var unlockDismissed = false, lastKeyState = '';
 
     function top() { return stack.length ? stack[stack.length - 1] : null; }
@@ -161,10 +162,24 @@
         // files
         $('pickBtn').disabled = status.importing || dlBusy();
         $('pickBtn').textContent = status.game ? 'USE A DIFFERENT FOLDER' : 'CHOOSE FOLDER';
+        var sto = status.storage || {};
+        show('moveBtn', !!sto.canMove);
+        $('moveBtn').disabled = status.importing || dlBusy();
         if (!status.importing) $('filesText').textContent = status.game
-            ? 'OMORI is set up and ready to play. Your game files are stored inside the app. To swap in a different copy of OMORI, choose its folder: your saves on this device are backed up first.'
+            ? 'OMORI is set up and ready to play. Game files: ' + (sto.where || 'inside the app') + '. ' +
+              (sto['public'] ? 'Your saves are in OMORI/www/save and mods go in OMORI/www/mods. ' : (sto.canMove ? 'Move them to a visible folder to manage saves and mods yourself. ' : '')) +
+              'To swap in a different copy of OMORI, choose its folder: your saves on this device are backed up first.'
             : 'Copy the OMORI folder from your PC onto this device (for example into Download), then choose it here: the folder with OMORI.exe and www in it. It gets copied into the app (about 2 GB).';
         $('setupNet').textContent = status.online ? '' : "No internet connection right now. You can still copy your folder in, but setup finishes only once you're online.";
+
+        // storage choice
+        $('storageMsg').textContent = sto.mode === 'public' && !sto.access
+            ? 'Folder access isn’t allowed yet. Allow it in the screen Android opens, or keep the game hidden.' : '';
+        if (top() === $('storageLayer') && afterStorage && (sto.mode === 'private' || (sto.mode === 'public' && sto.access))) {
+            var next = afterStorage; afterStorage = null;
+            closeLayer(true);
+            if (next === 'folder') openLayer('filesLayer'); else goDownload();
+        }
 
         // unlock
         $('unlockText').textContent = key.state === 'fetching'
@@ -397,8 +412,17 @@
             case 'bug': sound('ok'); L.reportBug(); break;
             case 'exit': sound('cancel'); setTimeout(function () { L.exit(); }, 150); break;
 
-            case 'setupFolder': sound('ok'); openLayer('filesLayer'); break;
-            case 'setupSteam': case 'steamDownload': sound('ok'); goDownload(); break;
+            case 'setupFolder': case 'setupSteam': case 'steamDownload':
+                sound('ok');
+                var action = el.dataset.act === 'setupFolder' ? 'folder' : 'download';
+                var st0 = status.storage || {};
+                // First time: choose where the game goes (visible folder or hidden).
+                if (!status.game && (!st0.mode || (st0.mode === 'public' && !st0.access))) { afterStorage = action; openLayer('storageLayer'); break; }
+                if (action === 'folder') openLayer('filesLayer'); else goDownload();
+                break;
+            case 'storagePublic': sound('ok'); L.chooseStorage('public'); break;
+            case 'storagePrivate': sound('ok'); L.chooseStorage('private'); break;
+            case 'moveGame': sound('ok'); L.moveToPublic(); break;
 
             case 'pick': sound('ok'); L.pickFolder(); break;
             case 'retryKey': sound('ok'); unlockDismissed = false; L.retryKey(); break;
@@ -491,7 +515,7 @@
             txt.textContent = 'Copying ' + o.done + ' / ' + o.total + ' files (' + o.mb + ' MB)';
         } else if (o.state === 'done') {
             bar('progressBar', 1);
-            txt.textContent = 'Done! Copied ' + o.total + ' files (' + o.mb + ' MB).';
+            txt.textContent = o.message || ('Done! Copied ' + o.total + ' files (' + o.mb + ' MB).');
             sound('ok');
         } else if (o.state === 'error') {
             barEl.classList.add('hidden');
