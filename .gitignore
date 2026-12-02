@@ -1,0 +1,27 @@
+# Never commit or ship game files or the decryption key
+OMORI/
+dev/
+
+# Build output
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+
+# Release signing key + its passwords (back these up privately; never commit)
+keys/
+android/keystore.properties
+*.jks
+*.keystore
+
+# Full-size photos (resized copies live in docs/screenshots) and third-party mods: never upload
+Pictures/
+*.rar
+
+# Save backups pulled from the device (personal)
+save-backups/
+
+# Built APKs (attach them to GitHub releases instead)
+dist/
