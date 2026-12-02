@@ -177,6 +177,8 @@
         show('steamOut', !signedIn && !offline);
         show('steamIn', signedIn || offline);
         show('steamOutBtns', !signedIn && !offline);
+        // Signing in to download the game: only the sign-in choices. (Achievements once there's a game.)
+        show('achOutBtn', !!status.game && afterLogin !== 'download');
         show('steamInBtns', signedIn || offline);
         $('steamWho').textContent = (signedIn ? 'Signed in as ' : 'Signed in (offline) as ') + (st.account || '');
         var a = st.ach || {};
